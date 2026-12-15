@@ -140,7 +140,7 @@ export const GridCell: React.FC<GridCellProps> = React.memo(
           ? 'center'
           : 'flex-start';
 
-    const baseFontSize = style?.fontSize ? style.fontSize : 11;
+    const baseFontSize = style?.fontSize ? (style.fontSize * 4) / 3 : 14.67;
     const scaledFontSize = Math.max(7, baseFontSize * scale);
     const suppressLightBgInDark = isDark && isLightHexColor(style?.bgColor);
     const resolvedBg = suppressLightBgInDark
@@ -194,11 +194,10 @@ export const GridCell: React.FC<GridCellProps> = React.memo(
       display: 'flex',
       alignItems: verticalAlign,
       justifyContent,
-      padding: `0px ${Math.max(2, Math.round(4 * scale))}px`,
+      padding: `0px ${Math.max(1, Math.round(2 * scale))}px`,
       boxSizing: 'border-box',
       overflow: isEditing ? 'visible' : 'hidden',
-      whiteSpace: style?.wrapText ? 'pre-wrap' : 'nowrap',
-      wordBreak: style?.wrapText ? 'break-word' : undefined,
+      whiteSpace: 'nowrap',
       lineHeight: 1.15,
       userSelect: isEditing ? 'text' : 'none',
     };
@@ -293,9 +292,7 @@ export const GridCell: React.FC<GridCellProps> = React.memo(
               textAlign: horizontalAlign === 'justify' ? 'justify' : horizontalAlign,
               width: '100%',
             }}
-            className={`relative ${
-              style?.wrapText ? 'block whitespace-pre-wrap break-words' : 'truncate'
-            } ${
+            className={`relative truncate ${
               cell?.hyperlink ? 'text-blue-600 underline dark:text-blue-400' : ''
             }`}
           >

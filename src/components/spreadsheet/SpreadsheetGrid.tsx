@@ -12,7 +12,7 @@ import { useKeyboardNavigation } from '../../hooks/useKeyboardNavigation';
 import { FilterPopover } from '../toolbar/FilterPopover';
 import { GridCell } from './GridCell';
 
-const DEFAULT_COL_WIDTH = 144;
+const DEFAULT_COL_WIDTH = 100;
 const DEFAULT_ROW_HEIGHT = 21;
 const BASE_ROW_HEADER_WIDTH = 44;
 const BASE_COL_HEADER_HEIGHT = 21;
@@ -35,40 +35,11 @@ function measureColumnWidth(
       "'Calibri', 'Aptos', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
     const fontStyle = style?.italic ? 'italic ' : '';
     const fontWeight = style?.bold ? '700' : '400';
-    context.font = `${fontStyle}${fontWeight} ${style?.fontSize ?? 11}px ${fontFamily}`;
-    width = Math.max(width, context.measureText(cell.displayValue).width + 16);
+    context.font = `${fontStyle}${fontWeight} ${((style?.fontSize ?? 11) * 4) / 3}px ${fontFamily}`;
+    width = Math.max(width, context.measureText(cell.displayValue).width + 8);
   }
 
   return Math.min(600, Math.round(width));
-}
-
-function measureAllColumnWidths(sheet: ParsedWorksheet): number[] {
-  const context = document.createElement('canvas').getContext('2d');
-  if (!context) return [];
-
-  const widths = Array.from({ length: sheet.colCount }, (_, colIdx) => {
-    context.font = "11px 'Calibri', 'Aptos', 'Segoe UI', sans-serif";
-    return Math.max(44, context.measureText(colIndexToLetter(colIdx)).width + 42);
-  });
-
-  for (const row of Object.values(sheet.rows)) {
-    for (const [colKey, cell] of Object.entries(row)) {
-      if (!cell.displayValue) continue;
-      const colIdx = Number(colKey);
-      if (colIdx >= widths.length) continue;
-
-      const style = cell.style;
-      const fontFamily =
-        style?.fontFamily ??
-        "'Calibri', 'Aptos', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
-      const fontStyle = style?.italic ? 'italic ' : '';
-      const fontWeight = style?.bold ? '700' : '400';
-      context.font = `${fontStyle}${fontWeight} ${style?.fontSize ?? 11}px ${fontFamily}`;
-      widths[colIdx] = Math.max(widths[colIdx], context.measureText(cell.displayValue).width + 16);
-    }
-  }
-
-  return widths.map((width) => Math.min(600, Math.round(width)));
 }
 
 export const SpreadsheetGrid: React.FC = () => {
@@ -127,10 +98,6 @@ export const SpreadsheetGrid: React.FC = () => {
   const gridColCount = sheet
     ? getGridColCount(sheet, gridDimensionsOverride?.cols)
     : 0;
-  const autoFitColWidths = useMemo(
-    () => (sheet ? measureAllColumnWidths(sheet) : []),
-    [sheet],
-  );
   const scale = zoom / 100;
   const rowHeaderWidth = showHeaders ? Math.round(BASE_ROW_HEADER_WIDTH * Math.max(0.8, scale)) : 0;
   const colHeaderHeight = showHeaders ? Math.round(BASE_COL_HEADER_HEIGHT * Math.max(0.8, scale)) : 0;
@@ -160,27 +127,19 @@ export const SpreadsheetGrid: React.FC = () => {
   const getColWidth = useCallback(
     (colIdx: number) => {
       if (hiddenColSet.has(colIdx)) return 0;
-      const base =
-        colWidthsOverride?.[colIdx] ??
-        autoFitColWidths[colIdx] ??
-        sheet?.defaultColWidth ??
-        DEFAULT_COL_WIDTH;
+      const base = colWidthsOverride?.[colIdx] ?? DEFAULT_COL_WIDTH;
       return Math.round(base * scale);
     },
-    [colWidthsOverride, autoFitColWidths, hiddenColSet, sheet, scale],
+    [colWidthsOverride, hiddenColSet, scale],
   );
 
   const getRowHeight = useCallback(
     (visualRowIdx: number) => {
       const actualRow = visibleRowIndices[visualRowIdx] ?? visualRowIdx;
-      const base =
-        rowHeightsOverride?.[actualRow] ??
-        sheet?.rowHeights[actualRow] ??
-        sheet?.defaultRowHeight ??
-        DEFAULT_ROW_HEIGHT;
+      const base = rowHeightsOverride?.[actualRow] ?? DEFAULT_ROW_HEIGHT;
       return Math.round(base * scale);
     },
-    [visibleRowIndices, rowHeightsOverride, sheet, scale],
+    [visibleRowIndices, rowHeightsOverride, scale],
   );
 
   const rowVirtualizer = useVirtualizer({
@@ -262,8 +221,7 @@ export const SpreadsheetGrid: React.FC = () => {
     e.stopPropagation();
     e.preventDefault();
     const startX = e.clientX;
-    const startBaseWidth =
-      colWidthsOverride?.[colIdx] ?? autoFitColWidths[colIdx] ?? DEFAULT_COL_WIDTH;
+    const startBaseWidth = colWidthsOverride?.[colIdx] ?? DEFAULT_COL_WIDTH;
 
     const onMouseMove = (moveEvent: MouseEvent) => {
       const delta = (moveEvent.clientX - startX) / scale;
