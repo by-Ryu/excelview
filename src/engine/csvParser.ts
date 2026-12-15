@@ -1,3 +1,4 @@
+import { computeAutoFitColWidths } from './autoFitColumns';
 import type { ParsedCell, ParsedWorkbook, ParsedWorksheet } from './workbookTypes';
 
 /**
@@ -128,13 +129,15 @@ export function parseCsvBuffer(
   }
 
   const sheetName = fileName.replace(/\.[^.]+$/, '') || 'Sheet1';
+  const rowCount = Math.max(rawRows.length, 1);
+  const colCount = Math.max(maxCol, 1);
   const sheet: ParsedWorksheet = {
     id: 1,
     name: sheetName,
     state: 'visible',
-    rowCount: Math.max(rawRows.length, 1),
-    colCount: Math.max(maxCol, 1),
-    colWidths: {},
+    rowCount,
+    colCount,
+    colWidths: computeAutoFitColWidths(rows, colCount),
     rowHeights: {},
     rows,
     merges: [],

@@ -1,5 +1,6 @@
 import ExcelJS from 'exceljs';
 import { parseRangeAddress } from '../utils/cellAddress';
+import { computeAutoFitColWidths } from './autoFitColumns';
 import { parseExcelJSCell } from './cellParser';
 import { parseCsvBuffer } from './csvParser';
 import type {
@@ -172,13 +173,15 @@ export async function parseWorkbookBuffer(
       }
     }
 
+    const fittedColWidths = computeAutoFitColWidths(rows, colCount, colWidths, mergeMap);
+
     sheets.push({
       id: ws.id,
       name: ws.name,
       state: mapSheetState(ws.state),
       rowCount,
       colCount,
-      colWidths,
+      colWidths: fittedColWidths,
       rowHeights,
       rows,
       merges,

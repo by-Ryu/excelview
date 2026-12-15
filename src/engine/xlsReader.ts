@@ -1,4 +1,5 @@
 import * as XLSX from 'xlsx';
+import { computeAutoFitColWidths } from './autoFitColumns';
 import type {
   CellValueType,
   MergedRange,
@@ -126,7 +127,7 @@ export function parseXlsBuffer(
       state,
       rowCount,
       colCount,
-      colWidths,
+      colWidths: computeAutoFitColWidths(rows, colCount, colWidths, mergeMap),
       rowHeights: {},
       rows,
       merges,

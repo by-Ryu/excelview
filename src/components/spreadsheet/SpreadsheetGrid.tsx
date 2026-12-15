@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ArrowDown, ArrowUp, Eraser, Filter, Trash2 } from 'lucide-react';
+import type { ParsedWorksheet } from '../../engine/workbookTypes';
 import {
   computeVisibleRowIndices,
   getGridColCount,
@@ -11,10 +12,64 @@ import { useKeyboardNavigation } from '../../hooks/useKeyboardNavigation';
 import { FilterPopover } from '../toolbar/FilterPopover';
 import { GridCell } from './GridCell';
 
-const DEFAULT_COL_WIDTH = 72;
+const DEFAULT_COL_WIDTH = 144;
 const DEFAULT_ROW_HEIGHT = 21;
 const BASE_ROW_HEADER_WIDTH = 44;
 const BASE_COL_HEADER_HEIGHT = 21;
+
+function measureColumnWidth(
+  sheet: ParsedWorksheet,
+  colIdx: number,
+  context: CanvasRenderingContext2D,
+): number {
+  context.font = "11px 'Calibri', 'Aptos', 'Segoe UI', sans-serif";
+  let width = Math.max(44, context.measureText(colIndexToLetter(colIdx)).width + 42);
+
+  for (const row of Object.values(sheet.rows)) {
+    const cell = row[colIdx];
+    if (!cell?.displayValue) continue;
+
+    const style = cell.style;
+    const fontFamily =
+      style?.fontFamily ??
+      "'Calibri', 'Aptos', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+    const fontStyle = style?.italic ? 'italic ' : '';
+    const fontWeight = style?.bold ? '700' : '400';
+    context.font = `${fontStyle}${fontWeight} ${style?.fontSize ?? 11}px ${fontFamily}`;
+    width = Math.max(width, context.measureText(cell.displayValue).width + 16);
+  }
+
+  return Math.min(600, Math.round(width));
+}
+
+function measureAllColumnWidths(sheet: ParsedWorksheet): number[] {
+  const context = document.createElement('canvas').getContext('2d');
+  if (!context) return [];
+
+  const widths = Array.from({ length: sheet.colCount }, (_, colIdx) => {
+    context.font = "11px 'Calibri', 'Aptos', 'Segoe UI', sans-serif";
+    return Math.max(44, context.measureText(colIndexToLetter(colIdx)).width + 42);
+  });
+
+  for (const row of Object.values(sheet.rows)) {
+    for (const [colKey, cell] of Object.entries(row)) {
+      if (!cell.displayValue) continue;
+      const colIdx = Number(colKey);
+      if (colIdx >= widths.length) continue;
+
+      const style = cell.style;
+      const fontFamily =
+        style?.fontFamily ??
+        "'Calibri', 'Aptos', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+      const fontStyle = style?.italic ? 'italic ' : '';
+      const fontWeight = style?.bold ? '700' : '400';
+      context.font = `${fontStyle}${fontWeight} ${style?.fontSize ?? 11}px ${fontFamily}`;
+      widths[colIdx] = Math.max(widths[colIdx], context.measureText(cell.displayValue).width + 16);
+    }
+  }
+
+  return widths.map((width) => Math.min(600, Math.round(width)));
+}
 
 export const SpreadsheetGrid: React.FC = () => {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -71,6 +126,10 @@ export const SpreadsheetGrid: React.FC = () => {
   const gridColCount = sheet
     ? getGridColCount(sheet, gridDimensionsOverride?.cols)
     : 0;
+  const autoFitColWidths = useMemo(
+    () => (sheet ? measureAllColumnWidths(sheet) : []),
+    [sheet],
+  );
   const scale = zoom / 100;
   const rowHeaderWidth = showHeaders ? Math.round(BASE_ROW_HEADER_WIDTH * Math.max(0.8, scale)) : 0;
   const colHeaderHeight = showHeaders ? Math.round(BASE_COL_HEADER_HEIGHT * Math.max(0.8, scale)) : 0;
@@ -99,10 +158,11 @@ export const SpreadsheetGrid: React.FC = () => {
 
   const getColWidth = useCallback(
     (colIdx: number) => {
-      const base = colWidthsOverride?.[colIdx] ?? DEFAULT_COL_WIDTH;
+      const base =
+        colWidthsOverride?.[colIdx] ?? autoFitColWidths[colIdx] ?? DEFAULT_COL_WIDTH;
       return Math.round(base * scale);
     },
-    [colWidthsOverride, scale],
+    [colWidthsOverride, autoFitColWidths, scale],
   );
 
   const getRowHeight = useCallback(
@@ -193,7 +253,8 @@ export const SpreadsheetGrid: React.FC = () => {
     e.stopPropagation();
     e.preventDefault();
     const startX = e.clientX;
-    const startBaseWidth = colWidthsOverride?.[colIdx] ?? DEFAULT_COL_WIDTH;
+    const startBaseWidth =
+      colWidthsOverride?.[colIdx] ?? autoFitColWidths[colIdx] ?? DEFAULT_COL_WIDTH;
 
     const onMouseMove = (moveEvent: MouseEvent) => {
       const delta = (moveEvent.clientX - startX) / scale;
@@ -207,6 +268,15 @@ export const SpreadsheetGrid: React.FC = () => {
 
     window.addEventListener('mousemove', onMouseMove);
     window.addEventListener('mouseup', onMouseUp);
+  };
+
+  const handleColAutoFit = (e: React.MouseEvent, colIdx: number) => {
+    e.stopPropagation();
+    e.preventDefault();
+
+    const context = document.createElement('canvas').getContext('2d');
+    if (!context || !sheet) return;
+    setColumnWidth(activeSheetIndex, colIdx, measureColumnWidth(sheet, colIdx, context));
   };
 
   const handleRowResizeStart = (e: React.MouseEvent, actualRow: number) => {
@@ -465,6 +535,8 @@ export const SpreadsheetGrid: React.FC = () => {
 
         <div
           onMouseDown={(e) => handleColResizeStart(e, colIdx)}
+          onDoubleClick={(e) => handleColAutoFit(e, colIdx)}
+          title="Double-click to fit column contents"
           className="absolute top-0 right-0 h-full w-1.5 cursor-col-resize hover:bg-[#217346]/60"
         />
       </div>
