@@ -9,6 +9,7 @@ interface GridCellProps {
   left: number;
   zIndex: number;
   scale: number;
+  isDark: boolean;
   isSelected: boolean;
   isActive: boolean;
   isEditing: boolean;
@@ -47,14 +48,19 @@ function borderCss(side?: CellBorderSide): string | undefined {
   return `${widthMap[side.style]} ${styleMap[side.style]} ${side.color ?? '#9ca3af'}`;
 }
 
-function getDefaultHorizontalAlign(cell: ParsedCell | undefined): 'left' | 'center' | 'right' {
-  if (cell?.type === 'number' || cell?.type === 'date') return 'right';
-  if (cell?.type === 'boolean') return 'center';
-  if (cell?.type === 'formula') {
-    if (typeof cell.formulaResult === 'number') return 'right';
-    if (typeof cell.formulaResult === 'boolean') return 'center';
-  }
-  return 'left';
+function isLightHexColor(hex?: string): boolean {
+  if (!hex) return false;
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6 && clean.length !== 3) return false;
+  const full =
+    clean.length === 3
+      ? clean[0] + clean[0] + clean[1] + clean[1] + clean[2] + clean[2]
+      : clean;
+  const r = parseInt(full.slice(0, 2), 16);
+  const g = parseInt(full.slice(2, 4), 16);
+  const b = parseInt(full.slice(4, 6), 16);
+  const brightness = (r * 299 + g * 587 + b * 114) / 1000;
+  return brightness > 200;
 }
 
 export const GridCell: React.FC<GridCellProps> = React.memo(
@@ -66,6 +72,7 @@ export const GridCell: React.FC<GridCellProps> = React.memo(
     left,
     zIndex,
     scale,
+    isDark,
     isSelected,
     isActive,
     isEditing,
@@ -110,17 +117,21 @@ export const GridCell: React.FC<GridCellProps> = React.memo(
     }, [isEditing, defaultEditVal, initialEditValue]);
 
     const style = cell?.style;
+    const isNumeric = cell?.type === 'number';
+    const isBoolean = cell?.type === 'boolean';
     const isError = cell?.type === 'error';
     const isFormula = cell?.type === 'formula';
 
-    const horizontalAlign = style?.horizontalAlign ?? getDefaultHorizontalAlign(cell);
+    const horizontalAlign =
+      style?.horizontalAlign ??
+      (isNumeric ? 'right' : isBoolean || isError ? 'center' : 'left');
 
     const verticalAlign =
       style?.verticalAlign === 'top'
         ? 'flex-start'
-        : style?.verticalAlign === 'middle'
-          ? 'center'
-          : 'flex-end';
+        : style?.verticalAlign === 'bottom'
+          ? 'flex-end'
+          : 'center';
 
     const justifyContent =
       horizontalAlign === 'right'
@@ -129,11 +140,19 @@ export const GridCell: React.FC<GridCellProps> = React.memo(
           ? 'center'
           : 'flex-start';
 
-    const baseFontSize = style?.fontSize ?? 11;
-    const scaledFontSize = Math.max(7, baseFontSize * (4 / 3) * scale);
-    const fontFamily = style?.fontFamily
-      ? `'${style.fontFamily.replace(/'/g, "\\'")}', 'Calibri', 'Aptos', Arial, sans-serif`
-      : "'Calibri', 'Aptos', Arial, sans-serif";
+    const baseFontSize = style?.fontSize ? style.fontSize : 11;
+    const scaledFontSize = Math.max(7, baseFontSize * scale);
+    const suppressLightBgInDark = isDark && isLightHexColor(style?.bgColor);
+    const resolvedBg = suppressLightBgInDark
+      ? 'var(--sv-bg)'
+      : (style?.bgColor ?? 'var(--sv-bg)');
+
+    const usingDefaultDarkBg = isDark && resolvedBg === 'var(--sv-bg)';
+    const resolvedColor = isError
+      ? '#dc2626'
+      : usingDefaultDarkBg && style?.fontColor && !isLightHexColor(style.fontColor)
+        ? 'var(--sv-text)'
+        : style?.fontColor;
 
     const cellInlineStyle: React.CSSProperties = {
       position: 'absolute',
@@ -144,7 +163,9 @@ export const GridCell: React.FC<GridCellProps> = React.memo(
       maxWidth: width,
       height,
       zIndex: isEditing ? zIndex + 20 : zIndex,
-      fontFamily,
+      fontFamily:
+        style?.fontFamily ??
+        "'Calibri', 'Aptos', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
       fontSize: `${scaledFontSize}px`,
       fontWeight: style?.bold ? 700 : 400,
       fontStyle: style?.italic ? 'italic' : undefined,
@@ -152,8 +173,8 @@ export const GridCell: React.FC<GridCellProps> = React.memo(
         [style?.underline ? 'underline' : '', style?.strike ? 'line-through' : '']
           .filter(Boolean)
           .join(' ') || undefined,
-      color: isError ? '#dc2626' : (style?.fontColor ?? '#000000'),
-      backgroundColor: style?.bgColor ?? '#ffffff',
+      color: resolvedColor,
+      backgroundColor: resolvedBg,
       borderTop: borderCss(style?.borderTop),
       borderLeft: borderCss(style?.borderLeft),
       borderRight:
