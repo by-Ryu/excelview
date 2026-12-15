@@ -1,6 +1,11 @@
 import React, { useMemo } from 'react';
 import { FilterX, ShieldCheck } from 'lucide-react';
-import { computeVisibleRowIndices, useSheetStore } from '../../store/useSheetStore';
+import {
+  computeVisibleRowIndices,
+  getGridColCount,
+  getGridRowCount,
+  useSheetStore,
+} from '../../store/useSheetStore';
 
 export const StatusBar: React.FC = () => {
   const workbook = useSheetStore((s) => s.workbook);
@@ -11,6 +16,8 @@ export const StatusBar: React.FC = () => {
   const clearAllFiltersAndSort = useSheetStore((s) => s.clearAllFiltersAndSort);
 
   const sheet = workbook?.sheets[activeSheetIndex];
+  const gridRowCount = sheet ? getGridRowCount(sheet) : 0;
+  const gridColCount = sheet ? getGridColCount(sheet) : 0;
   const activeSort = sortState[activeSheetIndex] ?? null;
   const activeFilters = filters[activeSheetIndex];
   const filterCount = activeFilters ? Object.keys(activeFilters).length : 0;
@@ -68,9 +75,9 @@ export const StatusBar: React.FC = () => {
       <div className="flex items-center gap-3">
         <span>
           {visibleRowIndices.length.toLocaleString()}
-          {visibleRowIndices.length !== sheet.rowCount && ` / ${sheet.rowCount.toLocaleString()}`} rows
+          {visibleRowIndices.length !== gridRowCount && ` / ${gridRowCount.toLocaleString()}`} rows
           {' × '}
-          {sheet.colCount.toLocaleString()} cols
+          {gridColCount.toLocaleString()} cols
         </span>
 
         {(activeSort || filterCount > 0) && (

@@ -1,5 +1,9 @@
 import { useEffect } from 'react';
-import { computeVisibleRowIndices, useSheetStore } from '../store/useSheetStore';
+import {
+  computeVisibleRowIndices,
+  getGridColCount,
+  useSheetStore,
+} from '../store/useSheetStore';
 import { copySelectionToClipboard } from '../utils/clipboard';
 
 export function useKeyboardNavigation(gridRef: React.RefObject<HTMLDivElement | null>) {
@@ -57,7 +61,7 @@ export function useKeyboardNavigation(gridRef: React.RefObject<HTMLDivElement | 
         filters[activeSheetIndex],
       );
       const maxRow = Math.max(0, visibleRows.length - 1);
-      const maxCol = Math.max(0, sheet.colCount - 1);
+      const maxCol = getGridColCount(sheet) - 1;
 
       // Ctrl/Cmd + C -> Copy selection
       if (isMod && e.key.toLowerCase() === 'c') {
