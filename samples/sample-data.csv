@@ -1,0 +1,4 @@
+ID,Department,Budget,Active
+1,Engineering,450000,TRUE
+2,Design,180000,TRUE
+3,Marketing,220000,FALSE

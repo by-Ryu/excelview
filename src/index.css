@@ -1,0 +1,97 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --sv-bg: #ffffff;
+    --sv-surface: #f3f3f3;
+    --sv-surface-elevated: #ffffff;
+    --sv-border: #d4d4d4;
+    --sv-border-subtle: #e6e6e6;
+    --sv-grid-line: #e0e0e0;
+    --sv-header-bg: #f3f3f3;
+    --sv-header-active: #d3e8dc;
+    --sv-text: #000000;
+    --sv-text-muted: #595959;
+    --sv-accent: #217346;
+    --sv-selection-bg: rgba(33, 115, 70, 0.08);
+    --sv-selection-border: #217346;
+  }
+
+  .dark {
+    --sv-bg: #0f1115;
+    --sv-surface: #161920;
+    --sv-surface-elevated: #1c2029;
+    --sv-border: #2a2f3a;
+    --sv-border-subtle: #222630;
+    --sv-grid-line: #252a34;
+    --sv-header-bg: #181b22;
+    --sv-header-active: #1e3a2f;
+    --sv-text: #f3f4f6;
+    --sv-text-muted: #9ca3af;
+    --sv-accent: #10b981;
+    --sv-selection-bg: rgba(16, 185, 129, 0.14);
+    --sv-selection-border: #10b981;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: var(--sv-bg);
+    color: var(--sv-text);
+    font-family: 'Aptos', 'Calibri', -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+    font-size: 13px;
+  }
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--sv-surface);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--sv-border);
+  border-radius: 5px;
+  border: 2px solid var(--sv-surface);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--sv-text-muted);
+}
+
+::-webkit-scrollbar-corner {
+  background: var(--sv-surface);
+}
+
+/* Print styles */
+@media print {
+  body,
+  #root {
+    overflow: visible !important;
+    height: auto !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+}
+
+.print-only {
+  display: none;
+}
