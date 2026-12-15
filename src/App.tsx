@@ -3,7 +3,6 @@ import { AlertCircle, Loader2, X } from 'lucide-react';
 import { DropOverlay } from './components/layout/DropOverlay';
 import { EmptyState } from './components/layout/EmptyState';
 import { Header } from './components/layout/Header';
-import { PrintView } from './components/layout/PrintView';
 import { SheetTabs } from './components/layout/SheetTabs';
 import { StatusBar } from './components/layout/StatusBar';
 import { FormulaBar } from './components/spreadsheet/FormulaBar';
@@ -73,9 +72,6 @@ export function App() {
           <EmptyState />
         </div>
       )}
-
-      {/* Print-only table for crisp PDF/Print output */}
-      <PrintView />
 
       {/* Loading overlay */}
       {isLoading && (

@@ -3,6 +3,7 @@ import { parseRangeAddress } from '../utils/cellAddress';
 import { computeAutoFitColWidths } from './autoFitColumns';
 import { parseExcelJSCell } from './cellParser';
 import { parseCsvBuffer } from './csvParser';
+import { getWorkbookThemeColors } from './styleParser';
 import type {
   MergedRange,
   ParsedCell,
@@ -10,10 +11,14 @@ import type {
   ParsedWorksheet,
   SheetVisibility,
 } from './workbookTypes';
-import { parseXlsBuffer } from './xlsReader';
 
-const SUPPORTED_EXTENSIONS = ['xlsx', 'xls', 'csv'] as const;
+const SUPPORTED_EXTENSIONS = ['xlsx', 'csv'] as const;
 type SupportedExt = (typeof SUPPORTED_EXTENSIONS)[number];
+
+export interface LoadedWorkbook {
+  parsedWorkbook: ParsedWorkbook;
+  excelWorkbook: ExcelJS.Workbook;
+}
 
 export function getFileExtension(fileName: string): string {
   const parts = fileName.toLowerCase().split('.');
@@ -24,7 +29,7 @@ export function validateWorkbookFile(fileName: string, fileSize: number): Suppor
   const ext = getFileExtension(fileName);
   if (!SUPPORTED_EXTENSIONS.includes(ext as SupportedExt)) {
     throw new Error(
-      `Unsupported file format ".${ext || 'unknown'}". Please open an .xlsx, .xls, or .csv file.`,
+      `Unsupported file format ".${ext || 'unknown'}". Please open an .xlsx or .csv file.`,
     );
   }
   if (fileSize === 0) {
@@ -39,150 +44,170 @@ function mapSheetState(state?: ExcelJS.WorksheetState): SheetVisibility {
   return 'visible';
 }
 
-export async function parseWorkbookBuffer(
-  buffer: ArrayBuffer,
-  fileName: string,
-  fileSize: number,
-  onProgress?: (progress: number, message: string) => void,
-): Promise<ParsedWorkbook> {
-  const startTime = performance.now();
-  const ext = validateWorkbookFile(fileName, fileSize);
+function pointsToPixels(points: number): number {
+  return Math.max(1, Math.round(points * 4 / 3));
+}
 
-  onProgress?.(10, `Reading ${fileName}...`);
+function columnWidthToPixels(width: number): number {
+  return Math.max(1, Math.round(width * 7 + 5));
+}
 
-  if (ext === 'csv') {
-    onProgress?.(40, 'Parsing CSV records...');
-    const result = parseCsvBuffer(buffer, fileName, fileSize, startTime);
-    onProgress?.(100, 'Done');
-    return result;
+function valueForCell(cell: ParsedCell): ExcelJS.CellValue {
+  if (cell.type === 'formula' && cell.formula) {
+    return { formula: cell.formula, result: cell.formulaResult ?? undefined };
   }
+  if (cell.type === 'date' && typeof cell.rawValue === 'number') {
+    return new Date(cell.rawValue);
+  }
+  if (cell.hyperlink) {
+    return { text: cell.displayValue, hyperlink: cell.hyperlink };
+  }
+  return cell.rawValue;
+}
 
-  if (ext === 'xls') {
-    onProgress?.(40, 'Parsing legacy .xls workbook...');
-    try {
-      const result = parseXlsBuffer(buffer, fileName, fileSize, startTime);
-      onProgress?.(100, 'Done');
-      return result;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      throw new Error(`Failed to parse .xls file "${fileName}": ${msg}`);
+export function createExcelWorkbookFromParsed(parsed: ParsedWorkbook): ExcelJS.Workbook {
+  const workbook = new ExcelJS.Workbook();
+  for (const sheet of parsed.sheets) {
+    const worksheet = workbook.addWorksheet(sheet.name, {
+      state: sheet.state,
+      views: [
+        {
+          state: sheet.frozenRows > 0 || sheet.frozenCols > 0 ? 'frozen' : 'normal',
+          xSplit: sheet.frozenCols,
+          ySplit: sheet.frozenRows,
+          showGridLines: sheet.showGridLines,
+        },
+      ],
+    });
+
+    worksheet.properties.defaultRowHeight = sheet.defaultRowHeight * 0.75;
+    for (let c = 0; c < sheet.colCount; c++) {
+      const column = worksheet.getColumn(c + 1);
+      column.width = ((sheet.colWidths[c] ?? sheet.defaultColWidth) - 5) / 7;
+      column.hidden = sheet.hiddenCols.includes(c);
+    }
+
+    for (const [rowKey, rowMap] of Object.entries(sheet.rows)) {
+      const rowIndex = Number(rowKey);
+      const row = worksheet.getRow(rowIndex + 1);
+      const rowHeight = sheet.rowHeights[rowIndex];
+      if (rowHeight) row.height = rowHeight * 0.75;
+      row.hidden = sheet.hiddenRows.includes(rowIndex);
+
+      for (const [colKey, cell] of Object.entries(rowMap)) {
+        row.getCell(Number(colKey) + 1).value = valueForCell(cell);
+      }
+    }
+
+    for (const merge of sheet.merges) {
+      worksheet.mergeCells(
+        merge.startRow + 1,
+        merge.startCol + 1,
+        merge.endRow + 1,
+        merge.endCol + 1,
+      );
     }
   }
+  return workbook;
+}
 
-  // Primary .xlsx parsing via ExcelJS
-  onProgress?.(25, 'Decompressing XLSX workbook...');
-  const workbook = new ExcelJS.Workbook();
-  try {
-    await workbook.xlsx.load(buffer);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    throw new Error(
-      `Unable to open "${fileName}". The file may be corrupted, password-protected, or not a valid .xlsx archive. (${msg})`,
-    );
-  }
-
-  if (!workbook.worksheets || workbook.worksheets.length === 0) {
+function parseExcelWorkbook(
+  workbook: ExcelJS.Workbook,
+  fileName: string,
+  fileSize: number,
+  startTime: number,
+): ParsedWorkbook {
+  if (workbook.worksheets.length === 0) {
     throw new Error(`The workbook "${fileName}" does not contain any worksheets.`);
   }
 
   const sheets: ParsedWorksheet[] = [];
+  const themeColors = getWorkbookThemeColors(workbook);
   let maxRows = 0;
   let maxCols = 0;
-  const totalSheets = workbook.worksheets.length;
 
-  for (let sIdx = 0; sIdx < totalSheets; sIdx++) {
-    const ws = workbook.worksheets[sIdx];
-    const pct = 35 + Math.round(((sIdx + 1) / totalSheets) * 60);
-    onProgress?.(pct, `Parsing worksheet "${ws.name}" (${sIdx + 1}/${totalSheets})...`);
-
-    const rowCount = Math.max(ws.actualRowCount || ws.rowCount || 1, 1);
-    const colCount = Math.max(ws.actualColumnCount || ws.columnCount || 1, 1);
+  for (const ws of workbook.worksheets) {
+    const rowCount = Math.max(ws.rowCount, 1);
+    const colCount = Math.max(ws.columnCount, 1);
     maxRows = Math.max(maxRows, rowCount);
     maxCols = Math.max(maxCols, colCount);
 
-    // Column widths
+    const defaultColWidth = columnWidthToPixels(ws.properties.defaultColWidth ?? 8.43);
     const colWidths: Record<number, number> = {};
-    if (ws.columns) {
-      ws.columns.forEach((col, idx) => {
-        if (col && typeof col.width === 'number' && col.width > 0) {
-          colWidths[idx] = Math.max(36, Math.min(500, Math.round(col.width * 7.5 + 10)));
-        }
-      });
+    const hiddenCols: number[] = [];
+    for (let c = 0; c < colCount; c++) {
+      const column = ws.getColumn(c + 1);
+      const width =
+        typeof column.width === 'number' && column.width > 0
+          ? columnWidthToPixels(column.width)
+          : defaultColWidth;
+      colWidths[c] = width;
+      if (column.hidden) hiddenCols.push(c);
     }
 
-    // Row heights & sparse cell data
     const rowHeights: Record<number, number> = {};
+    const hiddenRows: number[] = [];
     const rows: Record<number, Record<number, ParsedCell>> = {};
-
-    ws.eachRow({ includeEmpty: false }, (row, rowNumber) => {
-      const rIdx = rowNumber - 1;
+    for (let rowNumber = 1; rowNumber <= rowCount; rowNumber++) {
+      const row = ws.getRow(rowNumber);
+      const rowIndex = rowNumber - 1;
       if (typeof row.height === 'number' && row.height > 0) {
-        rowHeights[rIdx] = Math.max(18, Math.min(400, Math.round(row.height * 1.333)));
+        rowHeights[rowIndex] = pointsToPixels(row.height);
       }
+      if (row.hidden) hiddenRows.push(rowIndex);
 
       const rowMap: Record<number, ParsedCell> = {};
-      let hasCells = false;
-
-      row.eachCell({ includeEmpty: false }, (cell, colNumber) => {
-        const cIdx = colNumber - 1;
-        const parsed = parseExcelJSCell(cell, rIdx, cIdx);
-        if (parsed) {
-          rowMap[cIdx] = parsed;
-          hasCells = true;
-        }
+      row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
+        const parsed = parseExcelJSCell(cell, rowIndex, colNumber - 1, themeColors);
+        if (parsed) rowMap[colNumber - 1] = parsed;
       });
+      if (Object.keys(rowMap).length > 0) rows[rowIndex] = rowMap;
+    }
 
-      if (hasCells) {
-        rows[rIdx] = rowMap;
-      }
-    });
-
-    // Merged cells
     const merges: MergedRange[] = [];
     const mergeMap: Record<string, MergedRange> = {};
-    const mergeRanges = (ws.model as { merges?: string[] })?.merges ?? [];
+    const mergeRanges = (ws.model as { merges?: string[] }).merges ?? [];
     for (const rangeStr of mergeRanges) {
       const parsed = parseRangeAddress(rangeStr);
-      if (parsed) {
-        merges.push(parsed);
-        for (let r = parsed.startRow; r <= parsed.endRow; r++) {
-          for (let c = parsed.startCol; c <= parsed.endCol; c++) {
-            mergeMap[`${r}:${c}`] = parsed;
-          }
+      if (!parsed) continue;
+      merges.push(parsed);
+      for (let r = parsed.startRow; r <= parsed.endRow; r++) {
+        for (let c = parsed.startCol; c <= parsed.endCol; c++) {
+          mergeMap[`${r}:${c}`] = parsed;
         }
       }
     }
 
-    // Freeze panes & gridlines from worksheet views
     let frozenRows = 0;
     let frozenCols = 0;
     let showGridLines = true;
-    if (Array.isArray(ws.views) && ws.views.length > 0) {
-      const view = ws.views[0] as {
-        state?: string;
-        xSplit?: number;
-        ySplit?: number;
-        showGridLines?: boolean;
-      };
-      if (view.state === 'frozen') {
-        frozenCols = typeof view.xSplit === 'number' ? view.xSplit : 0;
-        frozenRows = typeof view.ySplit === 'number' ? view.ySplit : 0;
-      }
-      if (typeof view.showGridLines === 'boolean') {
-        showGridLines = view.showGridLines;
-      }
+    const view = ws.views[0] as
+      | {
+          state?: string;
+          xSplit?: number;
+          ySplit?: number;
+          showGridLines?: boolean;
+        }
+      | undefined;
+    if (view?.state === 'frozen') {
+      frozenCols = view.xSplit ?? 0;
+      frozenRows = view.ySplit ?? 0;
     }
+    if (typeof view?.showGridLines === 'boolean') showGridLines = view.showGridLines;
 
-    const fittedColWidths = computeAutoFitColWidths(rows, colCount, colWidths, mergeMap);
-
+    const worksheetColWidths = computeAutoFitColWidths(rows, colCount, colWidths, mergeMap);
     sheets.push({
       id: ws.id,
       name: ws.name,
       state: mapSheetState(ws.state),
       rowCount,
       colCount,
-      colWidths: fittedColWidths,
+      colWidths: worksheetColWidths,
+      defaultColWidth,
       rowHeights,
+      defaultRowHeight: pointsToPixels(ws.properties.defaultRowHeight ?? 15),
+      hiddenRows,
+      hiddenCols,
       rows,
       merges,
       mergeMap,
@@ -191,8 +216,6 @@ export async function parseWorkbookBuffer(
       showGridLines,
     });
   }
-
-  onProgress?.(100, 'Done');
 
   return {
     metadata: {
@@ -210,4 +233,39 @@ export async function parseWorkbookBuffer(
     },
     sheets,
   };
+}
+
+export async function loadWorkbookBuffer(
+  buffer: ArrayBuffer,
+  fileName: string,
+  fileSize: number,
+  onProgress?: (progress: number, message: string) => void,
+): Promise<LoadedWorkbook> {
+  const startTime = performance.now();
+  const ext = validateWorkbookFile(fileName, fileSize);
+  onProgress?.(10, `Reading ${fileName}...`);
+
+  if (ext === 'csv') {
+    onProgress?.(40, 'Parsing CSV records...');
+    const parsedWorkbook = parseCsvBuffer(buffer, fileName, fileSize, startTime);
+    const excelWorkbook = createExcelWorkbookFromParsed(parsedWorkbook);
+    onProgress?.(100, 'Done');
+    return { parsedWorkbook, excelWorkbook };
+  }
+
+  onProgress?.(25, 'Decompressing XLSX workbook...');
+  const excelWorkbook = new ExcelJS.Workbook();
+  try {
+    await excelWorkbook.xlsx.load(buffer);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    throw new Error(
+      `Unable to open "${fileName}". The file may be corrupted, password-protected, or not a valid .xlsx archive. (${message})`,
+    );
+  }
+
+  onProgress?.(70, 'Reading worksheet values and formatting...');
+  const parsedWorkbook = parseExcelWorkbook(excelWorkbook, fileName, fileSize, startTime);
+  onProgress?.(100, 'Done');
+  return { parsedWorkbook, excelWorkbook };
 }

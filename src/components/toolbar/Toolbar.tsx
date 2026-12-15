@@ -17,6 +17,7 @@ import { computeVisibleRowIndices, useSheetStore } from '../../store/useSheetSto
 import { copySelectionToClipboard } from '../../utils/clipboard';
 import { exportWorksheetToCsv } from '../../utils/exportCsv';
 import { exportWorkbookToXlsx } from '../../utils/exportXlsx';
+import { printWorksheet } from '../../utils/printWorkbook';
 
 const ZOOM_PRESETS = [50, 75, 90, 100, 125, 150, 200];
 
@@ -28,6 +29,8 @@ export const Toolbar: React.FC = () => {
   const sortState = useSheetStore((s) => s.sortState[activeSheetIndex] ?? null);
   const sheetFilters = useSheetStore((s) => s.filters[activeSheetIndex]);
   const frozenOverride = useSheetStore((s) => s.frozenPanesOverride[activeSheetIndex]);
+  const colWidthsOverride = useSheetStore((s) => s.colWidthsOverride[activeSheetIndex]);
+  const rowHeightsOverride = useSheetStore((s) => s.rowHeightsOverride[activeSheetIndex]);
 
   const zoom = useSheetStore((s) => s.zoom);
   const showGridLines = useSheetStore((s) => s.showGridLines);
@@ -43,6 +46,7 @@ export const Toolbar: React.FC = () => {
   const setSearchOpen = useSheetStore((s) => s.setSearchOpen);
   const setShortcutsOpen = useSheetStore((s) => s.setShortcutsOpen);
   const showToast = useSheetStore((s) => s.showToast);
+  const getXlsxBuffer = useSheetStore((s) => s.getXlsxBuffer);
 
   const [freezeMenuOpen, setFreezeMenuOpen] = useState(false);
 
@@ -73,15 +77,26 @@ export const Toolbar: React.FC = () => {
 
   const handleSaveXlsx = async () => {
     try {
-      await exportWorkbookToXlsx(workbook);
+      await exportWorkbookToXlsx(getXlsxBuffer, workbook.metadata.fileName);
       showToast('Saved workbook as .xlsx');
-    } catch {
-      showToast('Failed to export .xlsx');
+    } catch (err) {
+      showToast(err instanceof Error ? `Failed to save .xlsx: ${err.message}` : 'Failed to save .xlsx');
     }
   };
 
   const handlePrint = () => {
-    window.print();
+    try {
+      printWorksheet(
+        {
+          ...sheet,
+          colWidths: { ...sheet.colWidths, ...colWidthsOverride },
+          rowHeights: { ...sheet.rowHeights, ...rowHeightsOverride },
+        },
+        workbook.metadata.fileName,
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to open print view.');
+    }
   };
 
   return (

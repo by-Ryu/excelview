@@ -72,8 +72,16 @@ export interface ParsedWorksheet {
   colCount: number;
   /** Column widths in pixels (0-based index -> px) */
   colWidths: Record<number, number>;
+  /** Default column width in pixels */
+  defaultColWidth: number;
   /** Row heights in pixels (0-based index -> px) */
   rowHeights: Record<number, number>;
+  /** Default row height in pixels */
+  defaultRowHeight: number;
+  /** 0-based indices of rows hidden in the source workbook */
+  hiddenRows: number[];
+  /** 0-based indices of columns hidden in the source workbook */
+  hiddenCols: number[];
   /** Sparse map: row index -> col index -> ParsedCell */
   rows: Record<number, Record<number, ParsedCell>>;
   /** Merged cell ranges (0-based) */
@@ -91,7 +99,7 @@ export interface ParsedWorksheet {
 export interface WorkbookMetadata {
   fileName: string;
   fileSize: number;
-  fileType: 'xlsx' | 'xls' | 'csv';
+  fileType: 'xlsx' | 'csv';
   sheetCount: number;
   totalRows: number;
   totalCols: number;

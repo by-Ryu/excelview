@@ -1,6 +1,6 @@
 import { create } from 'zustand';
+import type ExcelJS from 'exceljs';
 import type {
-  CellStyle,
   MergedRange,
   ParsedCell,
   ParsedWorkbook,
@@ -17,7 +17,7 @@ import {
   loadRecentFiles,
   type RecentFileEntry,
 } from '../utils/recentFiles';
-import type { WorkerParseRequest, WorkerResponse } from '../workers/workbook.worker';
+import type { WorkerRequest, WorkerResponse } from '../workers/workbook.worker';
 
 export interface SheetSortState {
   col: number;
@@ -73,6 +73,7 @@ interface SheetState {
 
   // Actions
   openFile: (file: File) => void;
+  getXlsxBuffer: () => Promise<ArrayBuffer>;
   closeWorkbook: () => void;
   setActiveSheet: (index: number) => void;
   setSelection: (activeCell: { row: number; col: number }, selection?: SelectionRange) => void;
@@ -115,7 +116,25 @@ interface SheetState {
 }
 
 let activeWorker: Worker | null = null;
+let nextSaveRequestId = 1;
+const pendingSaves = new Map<
+  number,
+  { resolve: (buffer: ArrayBuffer) => void; reject: (error: Error) => void }
+>();
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
+
+function stopActiveWorker(): void {
+  activeWorker?.terminate();
+  activeWorker = null;
+  for (const pending of pendingSaves.values()) {
+    pending.reject(new Error('Workbook worker was stopped before saving completed.'));
+  }
+  pendingSaves.clear();
+}
+
+function sendWorkerCommand(request: Exclude<WorkerRequest, { type: 'PARSE_WORKBOOK' | 'SAVE_XLSX' }>): void {
+  activeWorker?.postMessage(request);
+}
 
 function getInitialTheme(): 'light' | 'dark' {
   if (typeof window !== 'undefined') {
@@ -130,8 +149,9 @@ function buildParsedCellFromInput(
   input: string,
   r: number,
   c: number,
-  existingStyle?: CellStyle,
+  existingCell?: ParsedCell,
 ): ParsedCell | null {
+  const existingStyle = existingCell?.style;
   if (input === '') {
     return existingStyle
       ? { r, c, rawValue: null, displayValue: '', type: 'empty', style: existingStyle }
@@ -149,6 +169,10 @@ function buildParsedCellFromInput(
       formulaResult: undefined,
       style: existingStyle,
     };
+  }
+
+  if (existingCell?.type === 'string' || existingCell?.type === 'richtext') {
+    return { r, c, rawValue: input, displayValue: input, type: 'string', style: existingStyle };
   }
 
   const trimmed = input.trim();
@@ -176,6 +200,20 @@ function buildParsedCellFromInput(
   return { r, c, rawValue: input, displayValue: input, type: 'string', style: existingStyle };
 }
 
+function valueForCell(cell: ParsedCell | null): ExcelJS.CellValue {
+  if (!cell) return null;
+  if (cell.type === 'formula' && cell.formula) {
+    return { formula: cell.formula, result: cell.formulaResult ?? undefined };
+  }
+  if (cell.type === 'date' && typeof cell.rawValue === 'number') {
+    return new Date(cell.rawValue);
+  }
+  if (cell.hyperlink) {
+    return { text: cell.displayValue, hyperlink: cell.hyperlink };
+  }
+  return cell.rawValue;
+}
+
 export const MIN_GRID_ROWS = 2_000;
 export const MIN_GRID_COLS = 2_000;
 export const GRID_EXPANSION_STEP = 2_000;
@@ -195,14 +233,14 @@ export function computeVisibleRowIndices(
   expandedRows = 0,
 ): number[] {
   const gridRowCount = getGridRowCount(sheet, expandedRows);
+  const hiddenRows = new Set(sheet.hiddenRows);
   const hasFilters = sheetFilters && Object.keys(sheetFilters).length > 0;
   const hasSort = Boolean(sort);
 
   if (!hasFilters && !hasSort) {
-    // Fast path: identity mapping
-    const indices = new Array<number>(gridRowCount);
+    const indices: number[] = [];
     for (let i = 0; i < gridRowCount; i++) {
-      indices[i] = i;
+      if (!hiddenRows.has(i)) indices.push(i);
     }
     return indices;
   }
@@ -210,6 +248,7 @@ export function computeVisibleRowIndices(
   // Keep row 0 as header row when sorting/filtering
   const dataRows: number[] = [];
   for (let r = 1; r < sheet.rowCount; r++) {
+    if (hiddenRows.has(r)) continue;
     if (hasFilters && sheetFilters) {
       let matchesAll = true;
       for (const [colStr, allowed] of Object.entries(sheetFilters)) {
@@ -256,8 +295,12 @@ export function computeVisibleRowIndices(
       ),
     },
     (_, idx) => sheet.rowCount + idx,
-  );
-  return [...(sheet.rowCount > 0 ? [0, ...dataRows] : []), ...blankRows];
+  ).filter((row) => !hiddenRows.has(row));
+  return [
+    ...(sheet.rowCount > 0 && !hiddenRows.has(0) ? [0] : []),
+    ...dataRows,
+    ...blankRows,
+  ];
 }
 
 export const useSheetStore = create<SheetState>((set, get) => ({
@@ -302,11 +345,7 @@ export const useSheetStore = create<SheetState>((set, get) => ({
   recentFiles: loadRecentFiles(),
 
   openFile: async (file: File) => {
-    // Terminate any in-flight worker
-    if (activeWorker) {
-      activeWorker.terminate();
-      activeWorker = null;
-    }
+    stopActiveWorker();
 
     set({
       isLoading: true,
@@ -326,6 +365,14 @@ export const useSheetStore = create<SheetState>((set, get) => ({
         const msg = e.data;
         if (msg.type === 'PROGRESS') {
           set({ loadingProgress: msg.progress, loadingMessage: msg.message });
+        } else if (msg.type === 'SAVED_XLSX') {
+          const pending = pendingSaves.get(msg.requestId);
+          if (pending) {
+            pending.resolve(msg.buffer);
+            pendingSaves.delete(msg.requestId);
+          }
+        } else if (msg.type === 'COMMAND_ERROR') {
+          set({ error: `Workbook update failed: ${msg.error}` });
         } else if (msg.type === 'SUCCESS') {
           const wb = msg.workbook;
           const firstVisibleIdx = Math.max(
@@ -359,17 +406,22 @@ export const useSheetStore = create<SheetState>((set, get) => ({
             activeSearchIndex: -1,
             recentFiles: recent,
           });
-          worker.terminate();
-          if (activeWorker === worker) activeWorker = null;
         } else if (msg.type === 'ERROR') {
+          if (msg.requestId !== undefined) {
+            const pending = pendingSaves.get(msg.requestId);
+            if (pending) {
+              pending.reject(new Error(msg.error));
+              pendingSaves.delete(msg.requestId);
+            }
+            return;
+          }
           set({
             isLoading: false,
             loadingProgress: 0,
             loadingMessage: '',
             error: msg.error,
           });
-          worker.terminate();
-          if (activeWorker === worker) activeWorker = null;
+          if (activeWorker === worker) stopActiveWorker();
         }
       };
 
@@ -380,11 +432,10 @@ export const useSheetStore = create<SheetState>((set, get) => ({
           loadingMessage: '',
           error: err.message || 'Worker failed to process workbook.',
         });
-        worker.terminate();
-        if (activeWorker === worker) activeWorker = null;
+        if (activeWorker === worker) stopActiveWorker();
       };
 
-      const request: WorkerParseRequest = {
+      const request: WorkerRequest = {
         type: 'PARSE_WORKBOOK',
         buffer,
         fileName: file.name,
@@ -402,11 +453,22 @@ export const useSheetStore = create<SheetState>((set, get) => ({
     }
   },
 
+  getXlsxBuffer: () => {
+    if (!activeWorker) return Promise.reject(new Error('No workbook is loaded.'));
+    const requestId = nextSaveRequestId++;
+    return new Promise<ArrayBuffer>((resolve, reject) => {
+      pendingSaves.set(requestId, { resolve, reject });
+      try {
+        activeWorker?.postMessage({ type: 'SAVE_XLSX', requestId } satisfies WorkerRequest);
+      } catch (err) {
+        pendingSaves.delete(requestId);
+        reject(err instanceof Error ? err : new Error(String(err)));
+      }
+    });
+  },
+
   closeWorkbook: () => {
-    if (activeWorker) {
-      activeWorker.terminate();
-      activeWorker = null;
-    }
+    stopActiveWorker();
     set({
       workbook: null,
       activeSheetIndex: 0,
@@ -455,6 +517,12 @@ export const useSheetStore = create<SheetState>((set, get) => ({
 
   setColumnWidth: (sheetIdx, colIdx, width) => {
     const clamped = Math.max(36, Math.min(600, Math.round(width)));
+    sendWorkerCommand({
+      type: 'SET_COLUMN_WIDTH',
+      sheetIndex: sheetIdx,
+      col: colIdx,
+      width: clamped,
+    });
     set((state) => ({
       colWidthsOverride: {
         ...state.colWidthsOverride,
@@ -468,6 +536,12 @@ export const useSheetStore = create<SheetState>((set, get) => ({
 
   setRowHeight: (sheetIdx, rowIdx, height) => {
     const clamped = Math.max(16, Math.min(400, Math.round(height)));
+    sendWorkerCommand({
+      type: 'SET_ROW_HEIGHT',
+      sheetIndex: sheetIdx,
+      row: rowIdx,
+      height: clamped,
+    });
     set((state) => ({
       rowHeightsOverride: {
         ...state.rowHeightsOverride,
@@ -513,7 +587,14 @@ export const useSheetStore = create<SheetState>((set, get) => ({
     );
     const actualRow = visibleRows[visualRow] ?? visualRow;
     const existingCell = sheet.rows[actualRow]?.[col];
-    const nextCell = buildParsedCellFromInput(rawInput, actualRow, col, existingCell?.style);
+    const nextCell = buildParsedCellFromInput(rawInput, actualRow, col, existingCell);
+    sendWorkerCommand({
+      type: 'SET_CELL_VALUE',
+      sheetIndex: sheetIdx,
+      row: actualRow,
+      col,
+      value: valueForCell(nextCell),
+    });
 
     const nextRows = { ...sheet.rows };
     const nextRowMap = { ...(nextRows[actualRow] ?? {}) };
@@ -568,6 +649,13 @@ export const useSheetStore = create<SheetState>((set, get) => ({
       const rowCopy = { ...existingRow };
       for (let c = minC; c <= maxC; c++) {
         const prev = rowCopy[c];
+        sendWorkerCommand({
+          type: 'SET_CELL_VALUE',
+          sheetIndex: sheetIdx,
+          row: actualRow,
+          col: c,
+          value: null,
+        });
         if (!prev) continue;
         if (prev.style) {
           rowCopy[c] = { r: actualRow, c, rawValue: null, displayValue: '', type: 'empty', style: prev.style };
@@ -616,7 +704,14 @@ export const useSheetStore = create<SheetState>((set, get) => ({
         const c = startCol + cOffset;
         maxColCount = Math.max(maxColCount, c + 1);
         const prev = rowCopy[c];
-        const parsed = buildParsedCellFromInput(val, actualRow, c, prev?.style);
+        const parsed = buildParsedCellFromInput(val, actualRow, c, prev);
+        sendWorkerCommand({
+          type: 'SET_CELL_VALUE',
+          sheetIndex: sheetIdx,
+          row: actualRow,
+          col: c,
+          value: valueForCell(parsed),
+        });
         if (parsed) {
           rowCopy[c] = parsed;
         } else {
@@ -643,6 +738,7 @@ export const useSheetStore = create<SheetState>((set, get) => ({
     if (!workbook) return;
     const sheet = workbook.sheets[sheetIdx];
     if (!sheet || sheet.colCount <= 1) return;
+    sendWorkerCommand({ type: 'DELETE_COLUMN', sheetIndex: sheetIdx, col: colIdx });
 
     // Shift cells left for all columns > colIdx
     const nextRows: Record<number, Record<number, ParsedCell>> = {};
@@ -667,6 +763,9 @@ export const useSheetStore = create<SheetState>((set, get) => ({
       if (c === colIdx) continue;
       nextColWidths[c > colIdx ? c - 1 : c] = w;
     }
+    const nextHiddenCols = sheet.hiddenCols
+      .filter((col) => col !== colIdx)
+      .map((col) => (col > colIdx ? col - 1 : col));
 
     // Shift colWidthsOverride
     const prevOverrides = colWidthsOverride[sheetIdx] ?? {};
@@ -718,6 +817,7 @@ export const useSheetStore = create<SheetState>((set, get) => ({
       ...sheet,
       colCount: nextColCount,
       colWidths: nextColWidths,
+      hiddenCols: nextHiddenCols,
       rows: nextRows,
       merges: nextMerges,
       mergeMap: nextMergeMap,
@@ -745,6 +845,7 @@ export const useSheetStore = create<SheetState>((set, get) => ({
     if (!workbook) return;
     const sheet = workbook.sheets[sheetIdx];
     if (!sheet) return;
+    sendWorkerCommand({ type: 'CLEAR_COLUMN', sheetIndex: sheetIdx, col: colIdx });
 
     const nextRows: Record<number, Record<number, ParsedCell>> = {};
     for (const [rKey, rowMap] of Object.entries(sheet.rows)) {
@@ -774,10 +875,18 @@ export const useSheetStore = create<SheetState>((set, get) => ({
   },
 
   setFrozenPanes: (sheetIdx, rows, cols) => {
+    const nextRows = Math.max(0, rows);
+    const nextCols = Math.max(0, cols);
+    sendWorkerCommand({
+      type: 'SET_FROZEN_PANES',
+      sheetIndex: sheetIdx,
+      rows: nextRows,
+      cols: nextCols,
+    });
     set((state) => ({
       frozenPanesOverride: {
         ...state.frozenPanesOverride,
-        [sheetIdx]: { rows: Math.max(0, rows), cols: Math.max(0, cols) },
+        [sheetIdx]: { rows: nextRows, cols: nextCols },
       },
     }));
   },

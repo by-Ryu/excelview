@@ -16,7 +16,7 @@ export const DropOverlay: React.FC<DropOverlayProps> = ({ visible }) => {
           Drop spreadsheet to open locally
         </p>
         <p className="text-xs text-[var(--sv-text-muted)]">
-          Supports .xlsx, .xls, and .csv
+          Supports .xlsx and .csv
         </p>
       </div>
     </div>

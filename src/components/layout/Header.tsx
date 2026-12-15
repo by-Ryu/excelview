@@ -70,7 +70,7 @@ export const Header: React.FC = () => {
         <input
           ref={fileInputRef}
           type="file"
-          accept=".xlsx,.xls,.csv"
+          accept=".xlsx,.csv"
           onChange={handleFileChange}
           className="hidden"
           aria-label="Open spreadsheet file"

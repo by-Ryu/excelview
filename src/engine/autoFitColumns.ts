@@ -1,6 +1,5 @@
 import type { MergedRange, ParsedCell } from './workbookTypes';
 
-const MIN_COL_WIDTH = 64;
 const MAX_COL_WIDTH = 440;
 const MAX_ROWS_TO_SCAN = 1500;
 
@@ -53,9 +52,11 @@ export function computeAutoFitColWidths(
 
   for (let c = 0; c < colCount; c++) {
     const contentW = maxContentPx[c] ?? 0;
-    const existingW = existingColWidths[c] ?? 0;
-    const target = Math.max(existingW, contentW, MIN_COL_WIDTH);
-    result[c] = Math.min(MAX_COL_WIDTH, target);
+    const existingW = existingColWidths[c];
+    result[c] =
+      existingW !== undefined
+        ? existingW
+        : Math.min(MAX_COL_WIDTH, Math.max(contentW, 64));
   }
 
   return result;

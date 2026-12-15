@@ -1,19 +1,33 @@
 import type ExcelJS from 'exceljs';
 import type { CellBorderSide, CellStyle } from './workbookTypes';
 
-// Standard Office theme palette (fallback when ExcelJS provides theme index without argb)
 const OFFICE_THEME_COLORS = [
-  '#FFFFFF', // 0: lt1
-  '#000000', // 1: dk1
-  '#E7E6E6', // 2: lt2
-  '#44546A', // 3: dk2
-  '#4472C4', // 4: accent1
-  '#ED7D31', // 5: accent2
-  '#A5A5A5', // 6: accent3
-  '#FFC000', // 7: accent4
-  '#5B9BD5', // 8: accent5
-  '#70AD47', // 9: accent6
+  '#FFFFFF', '#000000', '#E7E6E6', '#44546A',
+  '#4472C4', '#ED7D31', '#A5A5A5', '#FFC000',
+  '#5B9BD5', '#70AD47', '#0563C1', '#954F72',
 ];
+
+export function getWorkbookThemeColors(workbook: ExcelJS.Workbook): string[] {
+  const themes = (workbook.model as { themes?: string[] }).themes;
+  const themeXml = themes?.[0];
+  if (!themeXml) return OFFICE_THEME_COLORS;
+
+  const slots = [
+    'lt1', 'dk1', 'lt2', 'dk2', 'accent1', 'accent2',
+    'accent3', 'accent4', 'accent5', 'accent6', 'hlink', 'folHlink',
+  ];
+  const colors = [...OFFICE_THEME_COLORS];
+  for (let index = 0; index < slots.length; index++) {
+    const slot = slots[index];
+    const slotXml = new RegExp(
+      `<(?:[\\w]+:)?${slot}\\b[^>]*>([\\s\\S]*?)<\\/(?:[\\w]+:)?${slot}>`,
+      'i',
+    ).exec(themeXml)?.[1];
+    const color = slotXml?.match(/<(?:[\w]+:)?(?:srgbClr|sysClr)\b[^>]*\b(?:val|lastClr)="([0-9A-F]{6})"/i)?.[1];
+    if (color) colors[index] = `#${color}`;
+  }
+  return colors;
+}
 
 function applyTint(hex: string, tint?: number): string {
   if (tint === undefined || tint === 0) return hex;
@@ -33,7 +47,10 @@ function applyTint(hex: string, tint?: number): string {
   return `#${toHex(adjust(r))}${toHex(adjust(g))}${toHex(adjust(b))}`;
 }
 
-export function resolveExcelColor(color?: Partial<ExcelJS.Color>): string | undefined {
+export function resolveExcelColor(
+  color?: Partial<ExcelJS.Color>,
+  themeColors: string[] = OFFICE_THEME_COLORS,
+): string | undefined {
   if (!color) return undefined;
   // Skip system auto/foreground/background indexed colors (64, 65)
   const indexed = (color as { indexed?: number }).indexed;
@@ -50,14 +67,17 @@ export function resolveExcelColor(color?: Partial<ExcelJS.Color>): string | unde
       return `#${argb}`;
     }
   }
-  if (typeof color.theme === 'number' && OFFICE_THEME_COLORS[color.theme]) {
-    const base = OFFICE_THEME_COLORS[color.theme];
+  if (typeof color.theme === 'number' && themeColors[color.theme]) {
+    const base = themeColors[color.theme];
     return applyTint(base, (color as { tint?: number }).tint);
   }
   return undefined;
 }
 
-function parseBorderSide(border?: Partial<ExcelJS.Border>): CellBorderSide | undefined {
+function parseBorderSide(
+  border?: Partial<ExcelJS.Border>,
+  themeColors?: string[],
+): CellBorderSide | undefined {
   if (!border || !border.style) return undefined;
   const styleMap: Record<string, CellBorderSide['style']> = {
     thin: 'thin',
@@ -73,11 +93,14 @@ function parseBorderSide(border?: Partial<ExcelJS.Border>): CellBorderSide | und
   const mapped = styleMap[border.style] ?? 'thin';
   return {
     style: mapped,
-    color: resolveExcelColor(border.color) ?? '#9ca3af',
+    color: resolveExcelColor(border.color, themeColors) ?? '#9ca3af',
   };
 }
 
-export function parseCellStyle(style?: Partial<ExcelJS.Style>): CellStyle | undefined {
+export function parseCellStyle(
+  style?: Partial<ExcelJS.Style>,
+  themeColors?: string[],
+): CellStyle | undefined {
   if (!style) return undefined;
 
   const result: CellStyle = {};
@@ -109,7 +132,7 @@ export function parseCellStyle(style?: Partial<ExcelJS.Style>): CellStyle | unde
       result.strike = true;
       hasStyle = true;
     }
-    const fontColor = resolveExcelColor(f.color);
+    const fontColor = resolveExcelColor(f.color, themeColors);
     if (fontColor) {
       result.fontColor = fontColor;
       hasStyle = true;
@@ -122,8 +145,9 @@ export function parseCellStyle(style?: Partial<ExcelJS.Style>): CellStyle | unde
       // For solid fills, only fgColor defines the fill color; do not fall back to bgColor
       const bg =
         fill.pattern === 'solid'
-          ? resolveExcelColor(fill.fgColor)
-          : resolveExcelColor(fill.fgColor) ?? resolveExcelColor(fill.bgColor);
+          ? resolveExcelColor(fill.fgColor, themeColors)
+          : resolveExcelColor(fill.fgColor, themeColors) ??
+            resolveExcelColor(fill.bgColor, themeColors);
       if (bg) {
         result.bgColor = bg;
         hasStyle = true;
@@ -154,10 +178,10 @@ export function parseCellStyle(style?: Partial<ExcelJS.Style>): CellStyle | unde
 
   if (style.border) {
     const b = style.border;
-    const top = parseBorderSide(b.top);
-    const right = parseBorderSide(b.right);
-    const bottom = parseBorderSide(b.bottom);
-    const left = parseBorderSide(b.left);
+    const top = parseBorderSide(b.top, themeColors);
+    const right = parseBorderSide(b.right, themeColors);
+    const bottom = parseBorderSide(b.bottom, themeColors);
+    const left = parseBorderSide(b.left, themeColors);
     if (top) { result.borderTop = top; hasStyle = true; }
     if (right) { result.borderRight = right; hasStyle = true; }
     if (bottom) { result.borderBottom = bottom; hasStyle = true; }

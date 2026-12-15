@@ -43,32 +43,10 @@ function measureColumnWidth(
 }
 
 function measureAllColumnWidths(sheet: ParsedWorksheet): number[] {
-  const context = document.createElement('canvas').getContext('2d');
-  if (!context) return [];
-
-  const widths = Array.from({ length: sheet.colCount }, (_, colIdx) => {
-    context.font = "11px 'Calibri', 'Aptos', 'Segoe UI', sans-serif";
-    return Math.max(44, context.measureText(colIndexToLetter(colIdx)).width + 42);
-  });
-
-  for (const row of Object.values(sheet.rows)) {
-    for (const [colKey, cell] of Object.entries(row)) {
-      if (!cell.displayValue) continue;
-      const colIdx = Number(colKey);
-      if (colIdx >= widths.length) continue;
-
-      const style = cell.style;
-      const fontFamily =
-        style?.fontFamily ??
-        "'Calibri', 'Aptos', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
-      const fontStyle = style?.italic ? 'italic ' : '';
-      const fontWeight = style?.bold ? '700' : '400';
-      context.font = `${fontStyle}${fontWeight} ${style?.fontSize ?? 11}px ${fontFamily}`;
-      widths[colIdx] = Math.max(widths[colIdx], context.measureText(cell.displayValue).width + 16);
-    }
-  }
-
-  return widths.map((width) => Math.min(600, Math.round(width)));
+  return Array.from(
+    { length: sheet.colCount },
+    (_, colIdx) => sheet.colWidths[colIdx] ?? sheet.defaultColWidth ?? DEFAULT_COL_WIDTH,
+  );
 }
 
 export const SpreadsheetGrid: React.FC = () => {
@@ -91,7 +69,6 @@ export const SpreadsheetGrid: React.FC = () => {
   const selection = useSheetStore((s) => s.selection);
   const editingCell = useSheetStore((s) => s.editingCell);
   const zoom = useSheetStore((s) => s.zoom);
-  const theme = useSheetStore((s) => s.theme);
   const showGridLines = useSheetStore((s) => s.showGridLines);
   const showHeaders = useSheetStore((s) => s.showHeaders);
   const showFormulaIndicators = useSheetStore((s) => s.showFormulaIndicators);
@@ -123,6 +100,7 @@ export const SpreadsheetGrid: React.FC = () => {
   useKeyboardNavigation(scrollContainerRef);
 
   const sheet = workbook?.sheets[activeSheetIndex];
+  const hiddenColSet = useMemo(() => new Set(sheet?.hiddenCols ?? []), [sheet]);
   const gridColCount = sheet
     ? getGridColCount(sheet, gridDimensionsOverride?.cols)
     : 0;
@@ -158,20 +136,28 @@ export const SpreadsheetGrid: React.FC = () => {
 
   const getColWidth = useCallback(
     (colIdx: number) => {
+      if (hiddenColSet.has(colIdx)) return 0;
       const base =
-        colWidthsOverride?.[colIdx] ?? autoFitColWidths[colIdx] ?? DEFAULT_COL_WIDTH;
+        colWidthsOverride?.[colIdx] ??
+        autoFitColWidths[colIdx] ??
+        sheet?.defaultColWidth ??
+        DEFAULT_COL_WIDTH;
       return Math.round(base * scale);
     },
-    [colWidthsOverride, autoFitColWidths, scale],
+    [colWidthsOverride, autoFitColWidths, hiddenColSet, sheet, scale],
   );
 
   const getRowHeight = useCallback(
     (visualRowIdx: number) => {
       const actualRow = visibleRowIndices[visualRowIdx] ?? visualRowIdx;
-      const base = rowHeightsOverride?.[actualRow] ?? DEFAULT_ROW_HEIGHT;
+      const base =
+        rowHeightsOverride?.[actualRow] ??
+        sheet?.rowHeights[actualRow] ??
+        sheet?.defaultRowHeight ??
+        DEFAULT_ROW_HEIGHT;
       return Math.round(base * scale);
     },
-    [visibleRowIndices, rowHeightsOverride, scale],
+    [visibleRowIndices, rowHeightsOverride, sheet, scale],
   );
 
   const rowVirtualizer = useVirtualizer({
@@ -355,6 +341,7 @@ export const SpreadsheetGrid: React.FC = () => {
     colSize: number,
     zBase: number,
   ) => {
+    if (hiddenColSet.has(colIdx)) return null;
     const actualRow = visibleRowIndices[rowIdx] ?? rowIdx;
     const rowMap = sheet.rows[actualRow];
     const merge = isMergedActive ? sheet.mergeMap[`${actualRow}:${colIdx}`] : undefined;
@@ -395,7 +382,6 @@ export const SpreadsheetGrid: React.FC = () => {
         left={colStart}
         zIndex={merge ? zBase + 3 : zBase}
         scale={scale}
-        isDark={theme === 'dark'}
         isSelected={isSelected}
         isActive={isActive}
         isEditing={isEditing}
@@ -446,6 +432,7 @@ export const SpreadsheetGrid: React.FC = () => {
   };
 
   const renderColHeader = (colIdx: number, leftPos: number, width: number) => {
+    if (hiddenColSet.has(colIdx)) return null;
     const isColSelected = colIdx >= minSelC && colIdx <= maxSelC;
     const isSorted = sortState?.col === colIdx;
     const isFiltered = Boolean(sheetFilters?.[colIdx]);

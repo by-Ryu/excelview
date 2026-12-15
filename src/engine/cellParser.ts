@@ -75,9 +75,14 @@ function formatScalar(
   return { raw: str, display: str, type: 'string' };
 }
 
-export function parseExcelJSCell(cell: ExcelJS.Cell, rowIdx: number, colIdx: number): ParsedCell | null {
+export function parseExcelJSCell(
+  cell: ExcelJS.Cell,
+  rowIdx: number,
+  colIdx: number,
+  themeColors?: string[],
+): ParsedCell | null {
   const value = cell.value;
-  const style = parseCellStyle(cell.style);
+  const style = parseCellStyle(cell.style, themeColors);
   const numFmt = style?.numFmt;
   const note = extractNoteText(cell.note);
 

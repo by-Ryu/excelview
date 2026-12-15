@@ -30,7 +30,7 @@ export const EmptyState: React.FC = () => {
       <input
         ref={fileInputRef}
         type="file"
-        accept=".xlsx,.xls,.csv"
+        accept=".xlsx,.csv"
         onChange={handleFileChange}
         className="hidden"
       />
@@ -44,8 +44,8 @@ export const EmptyState: React.FC = () => {
           Open a Spreadsheet Locally
         </h1>
         <p className="mt-1.5 text-xs leading-relaxed text-[var(--sv-text-muted)]">
-          Drag and drop an <code className="font-mono">.xlsx</code>,{' '}
-          <code className="font-mono">.xls</code>, or <code className="font-mono">.csv</code>{' '}
+          Drag and drop an <code className="font-mono">.xlsx</code> or{' '}
+          <code className="font-mono">.csv</code>{' '}
           file anywhere on this window, or browse from your computer.
         </p>
 
