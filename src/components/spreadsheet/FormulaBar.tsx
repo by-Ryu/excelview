@@ -10,12 +10,20 @@ export const FormulaBar: React.FC = () => {
   const selection = useSheetStore((s) => s.selection);
   const sortState = useSheetStore((s) => s.sortState);
   const filters = useSheetStore((s) => s.filters);
+  const gridDimensionsOverride = useSheetStore(
+    (s) => s.gridDimensionsOverride[activeSheetIndex],
+  );
   const updateCellValue = useSheetStore((s) => s.updateCellValue);
 
   const sheet = workbook?.sheets[activeSheetIndex];
 
   const visibleRows = sheet
-    ? computeVisibleRowIndices(sheet, sortState[activeSheetIndex], filters[activeSheetIndex])
+    ? computeVisibleRowIndices(
+        sheet,
+        sortState[activeSheetIndex],
+        filters[activeSheetIndex],
+        gridDimensionsOverride?.rows,
+      )
     : [];
   const actualRow = visibleRows[activeCell.row] ?? activeCell.row;
   const cell = sheet?.rows[actualRow]?.[activeCell.col];

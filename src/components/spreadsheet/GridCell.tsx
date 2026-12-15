@@ -9,6 +9,7 @@ interface GridCellProps {
   left: number;
   zIndex: number;
   scale: number;
+  isDark: boolean;
   isSelected: boolean;
   isActive: boolean;
   isEditing: boolean;
@@ -47,6 +48,21 @@ function borderCss(side?: CellBorderSide): string | undefined {
   return `${widthMap[side.style]} ${styleMap[side.style]} ${side.color ?? '#9ca3af'}`;
 }
 
+function isLightHexColor(hex?: string): boolean {
+  if (!hex) return false;
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6 && clean.length !== 3) return false;
+  const full =
+    clean.length === 3
+      ? clean[0] + clean[0] + clean[1] + clean[1] + clean[2] + clean[2]
+      : clean;
+  const r = parseInt(full.slice(0, 2), 16);
+  const g = parseInt(full.slice(2, 4), 16);
+  const b = parseInt(full.slice(4, 6), 16);
+  const brightness = (r * 299 + g * 587 + b * 114) / 1000;
+  return brightness > 200;
+}
+
 export const GridCell: React.FC<GridCellProps> = React.memo(
   ({
     cell,
@@ -56,6 +72,7 @@ export const GridCell: React.FC<GridCellProps> = React.memo(
     left,
     zIndex,
     scale,
+    isDark,
     isSelected,
     isActive,
     isEditing,
@@ -126,6 +143,18 @@ export const GridCell: React.FC<GridCellProps> = React.memo(
     const baseFontSize = style?.fontSize ? style.fontSize : 11;
     const scaledFontSize = Math.max(7, baseFontSize * scale);
 
+    const suppressLightBgInDark = isDark && isLightHexColor(style?.bgColor);
+    const resolvedBg = suppressLightBgInDark
+      ? 'var(--sv-bg)'
+      : (style?.bgColor ?? 'var(--sv-bg)');
+
+    const usingDefaultDarkBg = isDark && resolvedBg === 'var(--sv-bg)';
+    const resolvedColor = isError
+      ? '#dc2626'
+      : usingDefaultDarkBg && style?.fontColor && !isLightHexColor(style.fontColor)
+        ? 'var(--sv-text)'
+        : style?.fontColor;
+
     const cellInlineStyle: React.CSSProperties = {
       position: 'absolute',
       top,
@@ -143,8 +172,8 @@ export const GridCell: React.FC<GridCellProps> = React.memo(
         [style?.underline ? 'underline' : '', style?.strike ? 'line-through' : '']
           .filter(Boolean)
           .join(' ') || undefined,
-      color: isError ? '#dc2626' : style?.fontColor,
-      backgroundColor: style?.bgColor ?? 'var(--sv-bg)',
+      color: resolvedColor,
+      backgroundColor: resolvedBg,
       borderTop: borderCss(style?.borderTop),
       borderLeft: borderCss(style?.borderLeft),
       borderRight:

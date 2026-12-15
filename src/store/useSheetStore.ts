@@ -31,6 +31,7 @@ interface SheetState {
   // Per-sheet preserved view state
   colWidthsOverride: Record<number, Record<number, number>>;
   rowHeightsOverride: Record<number, Record<number, number>>;
+  gridDimensionsOverride: Record<number, { rows: number; cols: number }>;
   frozenPanesOverride: Record<number, { rows: number; cols: number }>;
   sortState: Record<number, SheetSortState | null>;
   filters: Record<number, Record<number, string[]>>;
@@ -78,6 +79,7 @@ interface SheetState {
   setEditingCell: (editing: { row: number; col: number; initialValue?: string } | null) => void;
   setColumnWidth: (sheetIdx: number, colIdx: number, width: number) => void;
   setRowHeight: (sheetIdx: number, rowIdx: number, height: number) => void;
+  expandGrid: (sheetIdx: number, axis: 'rows' | 'cols') => void;
   updateCellValue: (sheetIdx: number, visualRow: number, col: number, rawInput: string) => void;
   clearSelectionCells: (sheetIdx: number) => void;
   pasteCells: (sheetIdx: number, startVisualRow: number, startCol: number, tsvText: string) => void;
@@ -176,21 +178,23 @@ function buildParsedCellFromInput(
 
 export const MIN_GRID_ROWS = 2_000;
 export const MIN_GRID_COLS = 2_000;
+export const GRID_EXPANSION_STEP = 2_000;
 
-export function getGridRowCount(sheet: ParsedWorksheet): number {
-  return Math.max(sheet.rowCount, MIN_GRID_ROWS);
+export function getGridRowCount(sheet: ParsedWorksheet, expandedRows = 0): number {
+  return Math.max(sheet.rowCount, MIN_GRID_ROWS, expandedRows);
 }
 
-export function getGridColCount(sheet: ParsedWorksheet): number {
-  return Math.max(sheet.colCount, MIN_GRID_COLS);
+export function getGridColCount(sheet: ParsedWorksheet, expandedCols = 0): number {
+  return Math.max(sheet.colCount, MIN_GRID_COLS, expandedCols);
 }
 
 export function computeVisibleRowIndices(
   sheet: ParsedWorksheet,
   sort: SheetSortState | null | undefined,
   sheetFilters: Record<number, string[]> | undefined,
+  expandedRows = 0,
 ): number[] {
-  const gridRowCount = getGridRowCount(sheet);
+  const gridRowCount = getGridRowCount(sheet, expandedRows);
   const hasFilters = sheetFilters && Object.keys(sheetFilters).length > 0;
   const hasSort = Boolean(sort);
 
@@ -245,7 +249,12 @@ export function computeVisibleRowIndices(
   }
 
   const blankRows = Array.from(
-    { length: Math.max(0, gridRowCount - sheet.rowCount) },
+    {
+      length: Math.max(
+        0,
+        gridRowCount - dataRows.length - (sheet.rowCount > 0 ? 1 : 0),
+      ),
+    },
     (_, idx) => sheet.rowCount + idx,
   );
   return [...(sheet.rowCount > 0 ? [0, ...dataRows] : []), ...blankRows];
@@ -257,6 +266,7 @@ export const useSheetStore = create<SheetState>((set, get) => ({
 
   colWidthsOverride: {},
   rowHeightsOverride: {},
+  gridDimensionsOverride: {},
   frozenPanesOverride: {},
   sortState: {},
   filters: {},
@@ -333,6 +343,7 @@ export const useSheetStore = create<SheetState>((set, get) => ({
             activeSheetIndex: firstVisibleIdx,
             colWidthsOverride: {},
             rowHeightsOverride: {},
+            gridDimensionsOverride: {},
             frozenPanesOverride: {},
             sortState: {},
             filters: {},
@@ -401,6 +412,7 @@ export const useSheetStore = create<SheetState>((set, get) => ({
       activeSheetIndex: 0,
       colWidthsOverride: {},
       rowHeightsOverride: {},
+      gridDimensionsOverride: {},
       frozenPanesOverride: {},
       sortState: {},
       filters: {},
@@ -467,13 +479,38 @@ export const useSheetStore = create<SheetState>((set, get) => ({
     }));
   },
 
+  expandGrid: (sheetIdx, axis) => {
+    const sheet = get().workbook?.sheets[sheetIdx];
+    if (!sheet) return;
+
+    set((state) => {
+      const current = state.gridDimensionsOverride[sheetIdx];
+      const expandedRows = getGridRowCount(sheet, current?.rows);
+      const expandedCols = getGridColCount(sheet, current?.cols);
+      return {
+        gridDimensionsOverride: {
+          ...state.gridDimensionsOverride,
+          [sheetIdx]: {
+            rows: axis === 'rows' ? expandedRows + GRID_EXPANSION_STEP : expandedRows,
+            cols: axis === 'cols' ? expandedCols + GRID_EXPANSION_STEP : expandedCols,
+          },
+        },
+      };
+    });
+  },
+
   updateCellValue: (sheetIdx, visualRow, col, rawInput) => {
-    const { workbook, sortState, filters } = get();
+    const { workbook, sortState, filters, gridDimensionsOverride } = get();
     if (!workbook) return;
     const sheet = workbook.sheets[sheetIdx];
     if (!sheet) return;
 
-    const visibleRows = computeVisibleRowIndices(sheet, sortState[sheetIdx], filters[sheetIdx]);
+    const visibleRows = computeVisibleRowIndices(
+      sheet,
+      sortState[sheetIdx],
+      filters[sheetIdx],
+      gridDimensionsOverride[sheetIdx]?.rows,
+    );
     const actualRow = visibleRows[visualRow] ?? visualRow;
     const existingCell = sheet.rows[actualRow]?.[col];
     const nextCell = buildParsedCellFromInput(rawInput, actualRow, col, existingCell?.style);
@@ -507,12 +544,17 @@ export const useSheetStore = create<SheetState>((set, get) => ({
   },
 
   clearSelectionCells: (sheetIdx) => {
-    const { workbook, selection, sortState, filters } = get();
+    const { workbook, selection, sortState, filters, gridDimensionsOverride } = get();
     if (!workbook) return;
     const sheet = workbook.sheets[sheetIdx];
     if (!sheet) return;
 
-    const visibleRows = computeVisibleRowIndices(sheet, sortState[sheetIdx], filters[sheetIdx]);
+    const visibleRows = computeVisibleRowIndices(
+      sheet,
+      sortState[sheetIdx],
+      filters[sheetIdx],
+      gridDimensionsOverride[sheetIdx]?.rows,
+    );
     const minR = Math.min(selection.startRow, selection.endRow);
     const maxR = Math.max(selection.startRow, selection.endRow);
     const minC = Math.min(selection.startCol, selection.endCol);
@@ -543,12 +585,17 @@ export const useSheetStore = create<SheetState>((set, get) => ({
   },
 
   pasteCells: (sheetIdx, startVisualRow, startCol, tsvText) => {
-    const { workbook, sortState, filters } = get();
+    const { workbook, sortState, filters, gridDimensionsOverride } = get();
     if (!workbook || !tsvText) return;
     const sheet = workbook.sheets[sheetIdx];
     if (!sheet) return;
 
-    const visibleRows = computeVisibleRowIndices(sheet, sortState[sheetIdx], filters[sheetIdx]);
+    const visibleRows = computeVisibleRowIndices(
+      sheet,
+      sortState[sheetIdx],
+      filters[sheetIdx],
+      gridDimensionsOverride[sheetIdx]?.rows,
+    );
     const lines = tsvText.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
     if (lines.length > 1 && lines[lines.length - 1] === '') {
       lines.pop();

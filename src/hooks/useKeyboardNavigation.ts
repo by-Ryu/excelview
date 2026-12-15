@@ -14,9 +14,13 @@ export function useKeyboardNavigation(gridRef: React.RefObject<HTMLDivElement | 
   const editingCell = useSheetStore((s) => s.editingCell);
   const sortState = useSheetStore((s) => s.sortState);
   const filters = useSheetStore((s) => s.filters);
+  const gridDimensionsOverride = useSheetStore(
+    (s) => s.gridDimensionsOverride[activeSheetIndex],
+  );
 
   const setSelection = useSheetStore((s) => s.setSelection);
   const setEditingCell = useSheetStore((s) => s.setEditingCell);
+  const expandGrid = useSheetStore((s) => s.expandGrid);
   const clearSelectionCells = useSheetStore((s) => s.clearSelectionCells);
   const pasteCells = useSheetStore((s) => s.pasteCells);
   const setSearchOpen = useSheetStore((s) => s.setSearchOpen);
@@ -59,9 +63,10 @@ export function useKeyboardNavigation(gridRef: React.RefObject<HTMLDivElement | 
         sheet,
         sortState[activeSheetIndex],
         filters[activeSheetIndex],
+        gridDimensionsOverride?.rows,
       );
       const maxRow = Math.max(0, visibleRows.length - 1);
-      const maxCol = getGridColCount(sheet) - 1;
+      const maxCol = getGridColCount(sheet, gridDimensionsOverride?.cols) - 1;
 
       // Ctrl/Cmd + C -> Copy selection
       if (isMod && e.key.toLowerCase() === 'c') {
@@ -169,6 +174,24 @@ export function useKeyboardNavigation(gridRef: React.RefObject<HTMLDivElement | 
 
       if (handled) {
         e.preventDefault();
+        const rowCursor = e.shiftKey ? selection.endRow : activeCell.row;
+        const colCursor = e.shiftKey ? selection.endCol : activeCell.col;
+        const expandRows =
+          (e.key === 'ArrowDown' || (e.key === 'Enter' && !e.shiftKey)) &&
+          rowCursor >= maxRow;
+        const expandCols =
+          (e.key === 'ArrowRight' || (e.key === 'Tab' && !e.shiftKey)) &&
+          colCursor >= maxCol;
+
+        if (expandRows) {
+          expandGrid(activeSheetIndex, 'rows');
+          nextRow = maxRow + 1;
+        }
+        if (expandCols) {
+          expandGrid(activeSheetIndex, 'cols');
+          nextCol = maxCol + 1;
+        }
+
         if (e.shiftKey && e.key !== 'Tab' && e.key !== 'Enter') {
           setSelection(activeCell, {
             startRow: activeCell.row,
@@ -193,8 +216,10 @@ export function useKeyboardNavigation(gridRef: React.RefObject<HTMLDivElement | 
     editingCell,
     sortState,
     filters,
+    gridDimensionsOverride,
     setSelection,
     setEditingCell,
+    expandGrid,
     clearSelectionCells,
     pasteCells,
     setSearchOpen,

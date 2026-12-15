@@ -10,22 +10,30 @@ import {
 export const StatusBar: React.FC = () => {
   const workbook = useSheetStore((s) => s.workbook);
   const activeSheetIndex = useSheetStore((s) => s.activeSheetIndex);
+  const gridDimensionsOverride = useSheetStore(
+    (s) => s.gridDimensionsOverride[activeSheetIndex],
+  );
   const selection = useSheetStore((s) => s.selection);
   const sortState = useSheetStore((s) => s.sortState);
   const filters = useSheetStore((s) => s.filters);
   const clearAllFiltersAndSort = useSheetStore((s) => s.clearAllFiltersAndSort);
 
   const sheet = workbook?.sheets[activeSheetIndex];
-  const gridRowCount = sheet ? getGridRowCount(sheet) : 0;
-  const gridColCount = sheet ? getGridColCount(sheet) : 0;
+  const gridRowCount = sheet ? getGridRowCount(sheet, gridDimensionsOverride?.rows) : 0;
+  const gridColCount = sheet ? getGridColCount(sheet, gridDimensionsOverride?.cols) : 0;
   const activeSort = sortState[activeSheetIndex] ?? null;
   const activeFilters = filters[activeSheetIndex];
   const filterCount = activeFilters ? Object.keys(activeFilters).length : 0;
 
   const visibleRowIndices = useMemo(() => {
     if (!sheet) return [];
-    return computeVisibleRowIndices(sheet, activeSort, activeFilters);
-  }, [sheet, activeSort, activeFilters]);
+    return computeVisibleRowIndices(
+      sheet,
+      activeSort,
+      activeFilters,
+      gridDimensionsOverride?.rows,
+    );
+  }, [sheet, activeSort, activeFilters, gridDimensionsOverride?.rows]);
 
   const stats = useMemo(() => {
     if (!sheet) return null;

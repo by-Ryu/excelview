@@ -24,6 +24,9 @@ export const SpreadsheetGrid: React.FC = () => {
   const activeSheetIndex = useSheetStore((s) => s.activeSheetIndex);
   const colWidthsOverride = useSheetStore((s) => s.colWidthsOverride[activeSheetIndex]);
   const rowHeightsOverride = useSheetStore((s) => s.rowHeightsOverride[activeSheetIndex]);
+  const gridDimensionsOverride = useSheetStore(
+    (s) => s.gridDimensionsOverride[activeSheetIndex],
+  );
   const frozenOverride = useSheetStore((s) => s.frozenPanesOverride[activeSheetIndex]);
   const sortState = useSheetStore((s) => s.sortState[activeSheetIndex] ?? null);
   const sheetFilters = useSheetStore((s) => s.filters[activeSheetIndex]);
@@ -33,6 +36,7 @@ export const SpreadsheetGrid: React.FC = () => {
   const selection = useSheetStore((s) => s.selection);
   const editingCell = useSheetStore((s) => s.editingCell);
   const zoom = useSheetStore((s) => s.zoom);
+  const theme = useSheetStore((s) => s.theme);
   const showGridLines = useSheetStore((s) => s.showGridLines);
   const showHeaders = useSheetStore((s) => s.showHeaders);
   const showFormulaIndicators = useSheetStore((s) => s.showFormulaIndicators);
@@ -64,15 +68,22 @@ export const SpreadsheetGrid: React.FC = () => {
   useKeyboardNavigation(scrollContainerRef);
 
   const sheet = workbook?.sheets[activeSheetIndex];
-  const gridColCount = sheet ? getGridColCount(sheet) : 0;
+  const gridColCount = sheet
+    ? getGridColCount(sheet, gridDimensionsOverride?.cols)
+    : 0;
   const scale = zoom / 100;
   const rowHeaderWidth = showHeaders ? Math.round(BASE_ROW_HEADER_WIDTH * Math.max(0.8, scale)) : 0;
   const colHeaderHeight = showHeaders ? Math.round(BASE_COL_HEADER_HEIGHT * Math.max(0.8, scale)) : 0;
 
   const visibleRowIndices = useMemo(() => {
     if (!sheet) return [];
-    return computeVisibleRowIndices(sheet, sortState, sheetFilters);
-  }, [sheet, sortState, sheetFilters]);
+    return computeVisibleRowIndices(
+      sheet,
+      sortState,
+      sheetFilters,
+      gridDimensionsOverride?.rows,
+    );
+  }, [sheet, sortState, sheetFilters, gridDimensionsOverride?.rows]);
 
   const frozenRows = useMemo(() => {
     if (!sheet) return 0;
@@ -314,6 +325,7 @@ export const SpreadsheetGrid: React.FC = () => {
         left={colStart}
         zIndex={merge ? zBase + 3 : zBase}
         scale={scale}
+        isDark={theme === 'dark'}
         isSelected={isSelected}
         isActive={isActive}
         isEditing={isEditing}
